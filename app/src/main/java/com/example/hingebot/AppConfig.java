@@ -6,9 +6,9 @@ import android.content.SharedPreferences;
 public class AppConfig {
 
     public static final String DEV_BACKEND_URL  = "http://192.168.1.17:5000/api/v1";
-    public static final String PROD_BACKEND_URL = "https://smartdiscovertbackend.vercel.app/api/v1";
+    public static final String PROD_BACKEND_URL = "https://smartdiscoverybackend.vercel.app/api/v1";
 
-    public static String BACKEND_BASE_URL = DEV_BACKEND_URL;
+    public static String BACKEND_BASE_URL = PROD_BACKEND_URL;
 
     private static final String PREF_NAME    = "hingebot_prefs";
     private static final String KEY_BASE_URL = "backend_base_url";
@@ -17,27 +17,40 @@ public class AppConfig {
     private static final String KEY_SKIPS    = "total_skips";
     private static final String KEY_TOTAL    = "total_actions";
 
-    public static String getBackendBaseUrl(Context context) {
-        if (context == null) return BACKEND_BASE_URL;
-        SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        String saved = prefs.getString(KEY_BASE_URL, DEV_BACKEND_URL);
-        BACKEND_BASE_URL = saved;
-        return saved;
-    }
-
-    public static void setBackendBaseUrl(Context context, String url) {
-        if (url == null || url.trim().isEmpty()) return;
+    public static String sanitizeUrl(String url) {
+        if (url == null || url.trim().isEmpty()) return PROD_BACKEND_URL;
         String cleanUrl = url.trim();
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
             cleanUrl = "http://" + cleanUrl;
         }
-        if (!cleanUrl.endsWith("/api/v1") && !cleanUrl.endsWith("/api/v1/")) {
-            if (cleanUrl.endsWith("/")) {
-                cleanUrl += "api/v1";
-            } else {
-                cleanUrl += "/api/v1";
-            }
+        while (cleanUrl.endsWith("/")) {
+            cleanUrl = cleanUrl.substring(0, cleanUrl.length() - 1);
         }
+        if (!cleanUrl.endsWith("/api/v1")) {
+            cleanUrl += "/api/v1";
+        }
+        while (cleanUrl.endsWith("/")) {
+            cleanUrl = cleanUrl.substring(0, cleanUrl.length() - 1);
+        }
+        return cleanUrl;
+    }
+
+    public static String getBackendBaseUrl(Context context) {
+        if (context == null) return sanitizeUrl(BACKEND_BASE_URL);
+        SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        String saved = prefs.getString(KEY_BASE_URL, PROD_BACKEND_URL);
+        if (saved != null && (saved.contains("192.168.1.17") || saved.contains("localhost") || saved.contains("127.0.0.1"))) {
+            saved = PROD_BACKEND_URL;
+            prefs.edit().putString(KEY_BASE_URL, PROD_BACKEND_URL).apply();
+        }
+        String clean = sanitizeUrl(saved);
+        BACKEND_BASE_URL = clean;
+        return clean;
+    }
+
+    public static void setBackendBaseUrl(Context context, String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        String cleanUrl = sanitizeUrl(url);
         BACKEND_BASE_URL = cleanUrl;
         if (context != null) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)

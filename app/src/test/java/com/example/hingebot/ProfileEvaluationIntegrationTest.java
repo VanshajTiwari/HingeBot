@@ -187,4 +187,32 @@ public class ProfileEvaluationIntegrationTest {
         SwipeDirection decisionHigh = (scoreHigh >= minScore) ? SwipeDirection.RIGHT : SwipeDirection.LEFT;
         assertEquals(SwipeDirection.RIGHT, decisionHigh);
     }
+
+    @Test
+    public void testBackendEndpointUrlBuildingNoDoubleSlashes() {
+        String url1 = BackendApiClient.buildEndpointUrl("http://192.168.1.17:5000/api/v1/", "/analysis/evaluate");
+        assertEquals("http://192.168.1.17:5000/api/v1/analysis/evaluate", url1);
+
+        String url2 = BackendApiClient.buildEndpointUrl("http://192.168.1.17:5000/api/v1", "analysis/evaluate");
+        assertEquals("http://192.168.1.17:5000/api/v1/analysis/evaluate", url2);
+
+        String url3 = BackendApiClient.buildEndpointUrl("https://smartdiscoverybackend.vercel.app/api/v1//", "//preferences/device123");
+        assertEquals("https://smartdiscoverybackend.vercel.app/api/v1/preferences/device123", url3);
+    }
+
+    @Test
+    public void testAppConfigSanitizeUrl() {
+        assertEquals("http://192.168.1.17:5000/api/v1", AppConfig.sanitizeUrl("http://192.168.1.17:5000/api/v1/"));
+        assertEquals("http://192.168.1.17:5000/api/v1", AppConfig.sanitizeUrl("http://192.168.1.17:5000"));
+        assertEquals("http://192.168.1.17:5000/api/v1", AppConfig.sanitizeUrl("192.168.1.17:5000/"));
+    }
+
+    @Test
+    public void testIs404ErrorDetection() {
+        assertTrue(BackendApiClient.is404Error("HTTP 404: Preferences not found"));
+        assertTrue(BackendApiClient.is404Error("404 Not Found"));
+        assertTrue(BackendApiClient.is404Error("Device NOT FOUND on server"));
+        assertFalse(BackendApiClient.is404Error("HTTP 500: Internal Server Error"));
+        assertFalse(BackendApiClient.is404Error(null));
+    }
 }

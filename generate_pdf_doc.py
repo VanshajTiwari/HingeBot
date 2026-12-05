@@ -249,7 +249,7 @@ def build_pdf(filename):
     story.append(Paragraph("4. Backend REST API Integration Specification", h1_style))
     story.append(Paragraph(
         "Backend synchronization is handled asynchronously on background threads by BackendApiClient, "
-        "communicating with the Vercel REST API endpoint (<b>https://smartdiscovertbackend.vercel.app/api/v1</b>).", body_style
+        "communicating with the Vercel REST API endpoint (<b>https://smartdiscoverybackend.vercel.app/api/v1</b>).", body_style
     ))
 
     api_data = [

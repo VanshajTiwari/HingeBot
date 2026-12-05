@@ -48,6 +48,31 @@ public class BackendApiClient {
         void onError(String errorMessage);
     }
 
+    public static String buildEndpointUrl(String rawBaseUrl, String rawPath) {
+        String base = rawBaseUrl != null ? rawBaseUrl.trim() : "";
+        int baseLen = base.length();
+        while (baseLen > 0 && base.charAt(baseLen - 1) == '/') {
+            baseLen--;
+        }
+        String cleanBase = base.substring(0, baseLen);
+
+        String path = rawPath != null ? rawPath.trim() : "";
+        int pathStart = 0;
+        int pathLen = path.length();
+        while (pathStart < pathLen && path.charAt(pathStart) == '/') {
+            pathStart++;
+        }
+        String cleanPath = path.substring(pathStart);
+
+        return cleanPath.isEmpty() ? cleanBase : cleanBase + "/" + cleanPath;
+    }
+
+    public static boolean is404Error(String errorMessage) {
+        if (errorMessage == null) return false;
+        String upper = errorMessage.toUpperCase(Locale.US);
+        return upper.contains("404") || upper.contains("NOT FOUND");
+    }
+
     // ── 1. User Login ─────────────────────────────────────────────────────────
 
     public static void login(Context context, String username, String password, ApiCallback callback) {
@@ -58,7 +83,8 @@ public class BackendApiClient {
                 json.put("password", password);
 
                 String baseUrl = AppConfig.getBackendBaseUrl(context);
-                sendPostRequest(baseUrl + "/users/login", json, false, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
+                String endpoint = buildEndpointUrl(baseUrl, "/users/login");
+                sendPostRequest(endpoint, json, false, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
                     @Override
                     public void onSuccess(String responseJson) {
                         AuthManager auth = new AuthManager(context);
@@ -93,7 +119,8 @@ public class BackendApiClient {
                 json.put("password", password);
 
                 String baseUrl = AppConfig.getBackendBaseUrl(context);
-                sendPostRequest(baseUrl + "/users/register", json, false, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
+                String endpoint = buildEndpointUrl(baseUrl, "/users/register");
+                sendPostRequest(endpoint, json, false, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
                     @Override
                     public void onSuccess(String responseJson) {
                         AuthManager auth = new AuthManager(context);
@@ -132,7 +159,8 @@ public class BackendApiClient {
                 json.put("appVersion", "1.0.0");
 
                 String baseUrl = AppConfig.getBackendBaseUrl(context);
-                sendPostRequest(baseUrl + "/devices/register", json, false, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
+                String endpoint = buildEndpointUrl(baseUrl, "/devices/register");
+                sendPostRequest(endpoint, json, false, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
                     @Override
                     public void onSuccess(String responseJson) {
                         try {
@@ -202,14 +230,54 @@ public class BackendApiClient {
     }
 
     private static void sendPreferencesPut(Context context, UserPreferencesManager prefs, ApiCallback callback) {
+        sendPreferencesPut(context, prefs, true, callback);
+    }
+
+    private static void sendPreferencesPut(Context context, UserPreferencesManager prefs, boolean allowRetryOn404, ApiCallback callback) {
         try {
             AuthManager auth = new AuthManager(context);
             String deviceId = auth.getDeviceId();
             JSONObject payload = buildPreferencesPayload(prefs);
 
             String baseUrl = AppConfig.getBackendBaseUrl(context);
-            String endpoint = baseUrl + "/preferences/" + Uri.encode(deviceId);
-            sendRequest("PUT", endpoint, payload, true, context, DEFAULT_TIMEOUT_MS, callback);
+            String primaryEndpoint = buildEndpointUrl(baseUrl, "/preferences/me");
+            sendRequest("PUT", primaryEndpoint, payload, true, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
+                @Override
+                public void onSuccess(String responseJson) {
+                    if (callback != null) callback.onSuccess(responseJson);
+                }
+
+                @Override
+                public void onError(String primaryErr) {
+                    String fallbackEndpoint = buildEndpointUrl(baseUrl, "/preferences/" + Uri.encode(deviceId));
+                    sendRequest("PUT", fallbackEndpoint, payload, true, context, DEFAULT_TIMEOUT_MS, new ApiCallback() {
+                        @Override
+                        public void onSuccess(String responseJson) {
+                            if (callback != null) callback.onSuccess(responseJson);
+                        }
+
+                        @Override
+                        public void onError(String fallbackErr) {
+                            if (allowRetryOn404 && context != null && is404Error(fallbackErr)) {
+                                Log.i(TAG, "PUT preferences returned 404. Registering device first and retrying PUT preferences.");
+                                registerDevice(context, new ApiCallback() {
+                                    @Override
+                                    public void onSuccess(String regResp) {
+                                        sendPreferencesPut(context, prefs, false, callback);
+                                    }
+
+                                    @Override
+                                    public void onError(String regErr) {
+                                        if (callback != null) callback.onError(fallbackErr);
+                                    }
+                                });
+                                return;
+                            }
+                            if (callback != null) callback.onError(fallbackErr);
+                        }
+                    });
+                }
+            });
         } catch (Exception e) {
             Log.e(TAG, "Error in sendPreferencesPut", e);
             if (callback != null) callback.onError(e.getMessage());
@@ -272,7 +340,8 @@ public class BackendApiClient {
                 json.put("durationSeconds", durationSeconds);
 
                 String baseUrl = AppConfig.getBackendBaseUrl(context);
-                sendPostRequest(baseUrl + "/sessions/heartbeat", json, true, context, DEFAULT_TIMEOUT_MS, null);
+                String endpoint = buildEndpointUrl(baseUrl, "/sessions/heartbeat");
+                sendPostRequest(endpoint, json, true, context, DEFAULT_TIMEOUT_MS, null);
             } catch (Exception e) {
                 Log.e(TAG, "Error sending heartbeat", e);
             }
@@ -290,7 +359,8 @@ public class BackendApiClient {
                 json.put("deviceId", auth.getDeviceId());
 
                 String baseUrl = AppConfig.getBackendBaseUrl(context);
-                sendPostRequest(baseUrl + "/sessions/start", json, true, context, DEFAULT_TIMEOUT_MS, callback);
+                String endpoint = buildEndpointUrl(baseUrl, "/sessions/start");
+                sendPostRequest(endpoint, json, true, context, DEFAULT_TIMEOUT_MS, callback);
             } catch (Exception e) {
                 Log.e(TAG, "Error starting session", e);
                 if (callback != null) callback.onError(e.getMessage());
@@ -309,7 +379,8 @@ public class BackendApiClient {
                 json.put("durationSeconds", durationSeconds);
 
                 String baseUrl = AppConfig.getBackendBaseUrl(context);
-                sendPostRequest(baseUrl + "/sessions/stop", json, true, context, DEFAULT_TIMEOUT_MS, callback);
+                String endpoint = buildEndpointUrl(baseUrl, "/sessions/stop");
+                sendPostRequest(endpoint, json, true, context, DEFAULT_TIMEOUT_MS, callback);
             } catch (Exception e) {
                 Log.e(TAG, "Error stopping session", e);
                 if (callback != null) callback.onError(e.getMessage());
@@ -349,7 +420,7 @@ public class BackendApiClient {
             JSONObject json = buildEvaluationPayload(deviceId, sessionId, hingeProfileId, data, prefs);
 
             String baseUrl = AppConfig.getBackendBaseUrl(context);
-            String url = baseUrl + "/analysis/evaluate";
+            String url = buildEndpointUrl(baseUrl, "/analysis/evaluate");
             sendPostRequest(url, json, true, context, EVALUATE_TIMEOUT_MS, new ApiCallback() {
                 @Override
                 public void onSuccess(String responseJson) {
@@ -364,21 +435,41 @@ public class BackendApiClient {
 
                 @Override
                 public void onError(String errorMessage) {
-                    // If backend returns 404 because preferences haven't been saved to MongoDB yet,
-                    // auto-sync local UserPreferencesManager via PUT /preferences/:deviceId and retry once.
-                    if (allowPreferenceAutoSeed && context != null
-                            && errorMessage != null && errorMessage.startsWith("HTTP 404")) {
-                        Log.i(TAG, "Backend returned 404 (missing preferences). Syncing preferences and retrying evaluation.");
-                        UserPreferencesManager prefs = new UserPreferencesManager(context);
-                        updatePreferences(context, prefs, new ApiCallback() {
+                    // If backend returns 404 (missing device or missing preferences in backend DB),
+                    // register device and auto-sync preferences, then retry evaluation.
+                    if (allowPreferenceAutoSeed && context != null && is404Error(errorMessage)) {
+                        Log.i(TAG, "Backend returned 404 (missing device/preferences). Registering device, syncing preferences, and retrying evaluation.");
+                        registerDevice(context, new ApiCallback() {
                             @Override
-                            public void onSuccess(String prefResp) {
-                                executeEvaluateProfile(context, sessionId, hingeProfileId, data, false, callback);
+                            public void onSuccess(String regResp) {
+                                UserPreferencesManager prefs = new UserPreferencesManager(context);
+                                updatePreferences(context, prefs, new ApiCallback() {
+                                    @Override
+                                    public void onSuccess(String prefResp) {
+                                        executeEvaluateProfile(context, sessionId, hingeProfileId, data, false, callback);
+                                    }
+
+                                    @Override
+                                    public void onError(String prefErr) {
+                                        if (callback != null) callback.onError(errorMessage + " (pref sync failed: " + prefErr + ")");
+                                    }
+                                });
                             }
 
                             @Override
-                            public void onError(String prefErr) {
-                                if (callback != null) callback.onError(errorMessage + " (pref sync failed: " + prefErr + ")");
+                            public void onError(String regErr) {
+                                UserPreferencesManager prefs = new UserPreferencesManager(context);
+                                updatePreferences(context, prefs, new ApiCallback() {
+                                    @Override
+                                    public void onSuccess(String prefResp) {
+                                        executeEvaluateProfile(context, sessionId, hingeProfileId, data, false, callback);
+                                    }
+
+                                    @Override
+                                    public void onError(String prefErr) {
+                                        if (callback != null) callback.onError(errorMessage + " (device reg failed: " + regErr + ")");
+                                    }
+                                });
                             }
                         });
                         return;
