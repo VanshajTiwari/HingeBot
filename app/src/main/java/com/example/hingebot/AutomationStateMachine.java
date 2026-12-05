@@ -16,6 +16,7 @@ public class AutomationStateMachine {
     private final IEventLogger logger;
     private final boolean useDynamicRandomCycles;
     private final Random random = new Random();
+    private SwipeStrategy strategy = SwipeStrategy.MORE_REJECTS;
 
     private SessionState state = SessionState.IDLE;
     private int stepIndex = 0;
@@ -46,17 +47,50 @@ public class AutomationStateMachine {
         this.useDynamicRandomCycles = useDynamicRandomCycles;
     }
 
+    // ── Strategy Configuration ──────────────────────────────────────────────
+
+    public synchronized void setStrategy(SwipeStrategy strategy) {
+        if (strategy == null) strategy = SwipeStrategy.MORE_REJECTS;
+        this.strategy = strategy;
+        if (useDynamicRandomCycles && (state == SessionState.IDLE || state == SessionState.RUNNING)) {
+            this.sequence = generateRandomCycle(random, SequenceConfig.CYCLE_SIZE, strategy);
+        }
+    }
+
+    public synchronized SwipeStrategy getStrategy() {
+        return strategy;
+    }
+
     // ── Random Cycle Generator ────────────────────────────────────────────────
 
-    /**
-     * Generates a randomized cycle of 10 swipes where the number of RIGHT swipes
-     * is strictly less than the number of LEFT swipes (rights: 1..4, lefts: 6..9).
-     */
     public static SwipeDirection[] generateRandomCycle(Random rand, int cycleSize) {
+        return generateRandomCycle(rand, cycleSize, SwipeStrategy.MORE_REJECTS);
+    }
+
+    /**
+     * Generates a randomized cycle of swipes according to the selected {@link SwipeStrategy}.
+     * <ul>
+     *   <li>{@link SwipeStrategy#MORE_REJECTS}: 1..4 Rights / 6..9 Lefts per 10</li>
+     *   <li>{@link SwipeStrategy#MORE_LIKES}: 6..9 Rights / 1..4 Lefts per 10</li>
+     *   <li>{@link SwipeStrategy#BALANCED}: 5 Rights / 5 Lefts per 10</li>
+     * </ul>
+     */
+    public static SwipeDirection[] generateRandomCycle(Random rand, int cycleSize, SwipeStrategy strategy) {
         if (cycleSize < 2) cycleSize = 10;
-        int maxRights = (cycleSize - 1) / 2; // for 10, maxRights is 4
-        int numRights = 1 + rand.nextInt(maxRights); // 1, 2, 3, or 4
-        int numLefts = cycleSize - numRights;
+        if (strategy == null) strategy = SwipeStrategy.MORE_REJECTS;
+
+        int numRights;
+        if (strategy == SwipeStrategy.MORE_LIKES) {
+            int minRights = (cycleSize / 2) + 1; // 6 for cycleSize 10
+            int maxRights = cycleSize - 1;       // 9 for cycleSize 10
+            numRights = minRights + rand.nextInt(maxRights - minRights + 1);
+        } else if (strategy == SwipeStrategy.BALANCED) {
+            numRights = cycleSize / 2;           // 5 for cycleSize 10
+        } else {
+            // MORE_REJECTS (default)
+            int maxRights = (cycleSize - 1) / 2; // 4 for cycleSize 10
+            numRights = 1 + rand.nextInt(maxRights); // 1, 2, 3, or 4
+        }
 
         SwipeDirection[] cycle = new SwipeDirection[cycleSize];
         for (int i = 0; i < numRights; i++) {
@@ -91,10 +125,10 @@ public class AutomationStateMachine {
         rightCount = 0;
         leftCount = 0;
         if (useDynamicRandomCycles) {
-            this.sequence = generateRandomCycle(random, SequenceConfig.CYCLE_SIZE);
+            this.sequence = generateRandomCycle(random, SequenceConfig.CYCLE_SIZE, strategy);
         }
         state = SessionState.RUNNING;
-        logger.log(new SessionEvent(SessionEvent.Type.SESSION_STARTED, "Session started"));
+        logger.log(new SessionEvent(SessionEvent.Type.SESSION_STARTED, "Session started (" + strategy.getDisplayName() + ")"));
     }
 
     public synchronized void pause() {
@@ -135,9 +169,13 @@ public class AutomationStateMachine {
     }
 
     public synchronized void recordStepSuccess() {
+        recordStepSuccess(null);
+    }
+
+    public synchronized void recordStepSuccess(SwipeDirection executedDirection) {
         if (state != SessionState.RUNNING) return;
 
-        SwipeDirection dir = sequence[stepIndex % sequence.length];
+        SwipeDirection dir = executedDirection != null ? executedDirection : sequence[stepIndex % sequence.length];
 
         if (dir == SwipeDirection.RIGHT) {
             rightCount++;
@@ -151,7 +189,7 @@ public class AutomationStateMachine {
 
         stepIndex++;
         if (useDynamicRandomCycles && stepIndex % SequenceConfig.CYCLE_SIZE == 0) {
-            this.sequence = generateRandomCycle(random, SequenceConfig.CYCLE_SIZE);
+            this.sequence = generateRandomCycle(random, SequenceConfig.CYCLE_SIZE, strategy);
         }
         checkCaps();
     }

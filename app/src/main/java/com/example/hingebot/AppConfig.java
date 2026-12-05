@@ -4,13 +4,48 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 public class AppConfig {
-    public static final String BACKEND_BASE_URL = "https://smartdiscovertbackend.vercel.app/api/v1";
 
-    private static final String PREF_NAME = "hingebot_prefs";
-    private static final String KEY_RUNNING = "automation_running";
-    private static final String KEY_LIKES = "total_likes";
-    private static final String KEY_SKIPS = "total_skips";
-    private static final String KEY_TOTAL = "total_actions";
+    public static final String DEV_BACKEND_URL  = "http://192.168.1.17:5000/api/v1";
+    public static final String PROD_BACKEND_URL = "https://smartdiscovertbackend.vercel.app/api/v1";
+
+    public static String BACKEND_BASE_URL = DEV_BACKEND_URL;
+
+    private static final String PREF_NAME    = "hingebot_prefs";
+    private static final String KEY_BASE_URL = "backend_base_url";
+    private static final String KEY_RUNNING  = "automation_running";
+    private static final String KEY_LIKES    = "total_likes";
+    private static final String KEY_SKIPS    = "total_skips";
+    private static final String KEY_TOTAL    = "total_actions";
+
+    public static String getBackendBaseUrl(Context context) {
+        if (context == null) return BACKEND_BASE_URL;
+        SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        String saved = prefs.getString(KEY_BASE_URL, DEV_BACKEND_URL);
+        BACKEND_BASE_URL = saved;
+        return saved;
+    }
+
+    public static void setBackendBaseUrl(Context context, String url) {
+        if (url == null || url.trim().isEmpty()) return;
+        String cleanUrl = url.trim();
+        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            cleanUrl = "http://" + cleanUrl;
+        }
+        if (!cleanUrl.endsWith("/api/v1") && !cleanUrl.endsWith("/api/v1/")) {
+            if (cleanUrl.endsWith("/")) {
+                cleanUrl += "api/v1";
+            } else {
+                cleanUrl += "/api/v1";
+            }
+        }
+        BACKEND_BASE_URL = cleanUrl;
+        if (context != null) {
+            context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_BASE_URL, cleanUrl)
+                    .apply();
+        }
+    }
 
     public static boolean isRunning(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);

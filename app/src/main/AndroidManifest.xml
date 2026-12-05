@@ -13,6 +13,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:usesCleartextTraffic="true"
         android:theme="@style/Theme.HingeBot">
 
         <activity
@@ -23,6 +24,31 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".PreferenceActivity"
+            android:exported="false"
+            android:label="Preferences" />
+
+        <activity
+            android:name=".LogHistoryActivity"
+            android:exported="false"
+            android:label="Log History" />
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="Settings" />
+
+        <activity
+            android:name=".LoginActivity"
+            android:exported="false"
+            android:label="Sign In" />
+
+        <activity
+            android:name=".RegisterActivity"
+            android:exported="false"
+            android:label="Register" />
 
         <!-- AccessibilityService: handles automation execution -->
         <service

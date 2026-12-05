@@ -31,6 +31,10 @@ public class SessionViewModel extends AndroidViewModel {
     private final MutableLiveData<List<SessionEvent>> eventHistory =
             new MutableLiveData<>();
     private final MutableLiveData<Long> sessionDurationSeconds = new MutableLiveData<>(0L);
+    private final MutableLiveData<SwipeStrategy> swipeStrategy =
+            new MutableLiveData<>(SwipeStrategy.MORE_REJECTS);
+
+    private final SessionRepository sessionRepository;
 
     // ── Accessibility service availability ────────────────────────────────────
 
@@ -45,12 +49,12 @@ public class SessionViewModel extends AndroidViewModel {
 
     public SessionViewModel(@NonNull Application application) {
         super(application);
-        // Load initial counts from repository if any
-        SessionRepository repo = new SessionRepository(application);
-        rightCount.setValue(repo.getRightCount());
-        leftCount.setValue(repo.getLeftCount());
-        totalCount.setValue(repo.getTotalCount());
-        sessionState.setValue(repo.loadSessionState());
+        sessionRepository = new SessionRepository(application);
+        rightCount.setValue(sessionRepository.getRightCount());
+        leftCount.setValue(sessionRepository.getLeftCount());
+        totalCount.setValue(sessionRepository.getTotalCount());
+        sessionState.setValue(sessionRepository.loadSessionState());
+        swipeStrategy.setValue(sessionRepository.getSwipeStrategy());
     }
 
     // ── Exposed LiveData ──────────────────────────────────────────────────────
@@ -63,6 +67,13 @@ public class SessionViewModel extends AndroidViewModel {
     public LiveData<List<SessionEvent>> getEventHistory()  { return eventHistory; }
     public LiveData<Boolean>      isAccessibilityEnabled() { return accessibilityEnabled; }
     public LiveData<Long>         getSessionDuration()     { return sessionDurationSeconds; }
+    public LiveData<SwipeStrategy> getSwipeStrategy()     { return swipeStrategy; }
+
+    public void setSwipeStrategy(SwipeStrategy strategy) {
+        if (strategy == null) return;
+        sessionRepository.saveSwipeStrategy(strategy);
+        swipeStrategy.setValue(strategy);
+    }
 
     // ── Update methods called by HingeAutomationService via broadcast ─────────
 

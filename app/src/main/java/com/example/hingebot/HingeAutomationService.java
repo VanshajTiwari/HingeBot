@@ -13,7 +13,6 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -50,8 +49,9 @@ public class HingeAutomationService extends AccessibilityService implements IAut
     private InMemoryEventLogger    eventLogger;
     private SessionRepository      sessionRepository;
 
-    private RightSwipeExecutor rightSwipeExecutor;
-    private LeftSwipeExecutor  leftSwipeExecutor;
+    private RightSwipeExecutor  rightSwipeExecutor;
+    private LeftSwipeExecutor   leftSwipeExecutor;
+    private ProfileScrollHelper profileScrollHelper;
 
     private final Handler handler  = new Handler(Looper.getMainLooper());
     private final Random  random   = new Random();
@@ -63,9 +63,14 @@ public class HingeAutomationService extends AccessibilityService implements IAut
     private int consecutiveRightFailures = 0;
 
     private boolean stepInFlight = false;
+    private int stepGeneration = 0;
+    private long profileEvalCounter = 0;
     private AccessibilityNodeInfo lastEventRoot = null;
     private String currentSessionId = null;
     private long sessionStartTimestampMs = 0;
+    private long lastHeartbeatSentMs = 0;
+    private SessionState lastHeartbeatState = null;
+    private int lastHeartbeatTotal = -1;
 
     // ── AccessibilityService lifecycle ────────────────────────────────────────
 
@@ -74,7 +79,7 @@ public class HingeAutomationService extends AccessibilityService implements IAut
         super.onServiceConnected();
         instance = this;
 
-        eventLogger        = new InMemoryEventLogger();
+        eventLogger        = new InMemoryEventLogger(this);
         sessionRepository  = new SessionRepository(this);
         stateMachine       = new AutomationStateMachine(
                 SequenceConfig.SEQUENCE,
@@ -83,8 +88,9 @@ public class HingeAutomationService extends AccessibilityService implements IAut
                 eventLogger,
                 true);
 
-        rightSwipeExecutor = new RightSwipeExecutor(this);
-        leftSwipeExecutor  = new LeftSwipeExecutor(this);
+        rightSwipeExecutor  = new RightSwipeExecutor(this);
+        leftSwipeExecutor   = new LeftSwipeExecutor(this);
+        profileScrollHelper = new ProfileScrollHelper(this);
 
         // Register device on service connect
         BackendApiClient.registerDevice(this, null);
@@ -96,7 +102,10 @@ public class HingeAutomationService extends AccessibilityService implements IAut
     @Override
     public void onDestroy() {
         super.onDestroy();
+        stepGeneration++;
         handler.removeCallbacksAndMessages(null);
+        if (profileScrollHelper != null) profileScrollHelper.cancel();
+        if (rightSwipeExecutor != null) rightSwipeExecutor.cancel();
         instance = null;
         lastEventRoot = null;
         Log.i(TAG, "Service destroyed.");
@@ -133,10 +142,18 @@ public class HingeAutomationService extends AccessibilityService implements IAut
         }
 
         stepInFlight = false;
+        stepGeneration++;
         consecutiveLeftFailures = 0;
         consecutiveRightFailures = 0;
+        profileEvalCounter = 0;
+        lastHeartbeatSentMs = 0;
+        lastHeartbeatState = null;
+        lastHeartbeatTotal = -1;
         currentSessionId = "sess_" + System.currentTimeMillis();
         sessionStartTimestampMs = System.currentTimeMillis();
+
+        SwipeStrategy strategy = sessionRepository.getSwipeStrategy();
+        stateMachine.setStrategy(strategy);
 
         stateMachine.start();
         sessionRepository.resetSession();
@@ -153,7 +170,9 @@ public class HingeAutomationService extends AccessibilityService implements IAut
     @Override
     public void pauseAutomation() {
         if (!stateMachine.isRunning()) return;
+        stepGeneration++;
         handler.removeCallbacksAndMessages(null);
+        profileScrollHelper.cancel();
         rightSwipeExecutor.cancel();
         stepInFlight = false;
         stateMachine.pause();
@@ -175,7 +194,9 @@ public class HingeAutomationService extends AccessibilityService implements IAut
     @Override
     public void stopAutomation(String reason) {
         if (stateMachine.getState() == SessionState.IDLE || stateMachine.getState() == SessionState.STOPPED) return;
+        stepGeneration++;
         handler.removeCallbacksAndMessages(null);
+        profileScrollHelper.cancel();
         rightSwipeExecutor.cancel();
         stepInFlight = false;
         stateMachine.stop(reason);
@@ -213,46 +234,179 @@ public class HingeAutomationService extends AccessibilityService implements IAut
     }
 
     private void executeStep() {
-        stepInFlight = false;
+        stepInFlight = true;
 
-        if (!stateMachine.isRunning()) return;
+        if (!stateMachine.isRunning()) {
+            stepInFlight = false;
+            return;
+        }
 
         if (stateMachine.isNextStepBlocked()) {
+            stepInFlight = false;
             stopAutomation("Cap reached");
             return;
         }
 
         AccessibilityNodeInfo root = getBestRootNode();
         if (root == null) {
+            stepInFlight = false;
             stateMachine.recordStepSkipped("Root window unavailable");
             scheduleStep(SequenceConfig.RETRY_DELAY_MS);
             return;
         }
 
         if (findNodeByPhrases(root, List.of("out of likes", "no likes left", "run out of likes", "get more likes")) != null) {
+            stepInFlight = false;
             stopAutomation("Daily like limit reached");
             return;
         }
 
-        // Run the executor that matches the step the state machine is about to count, so the
-        // R / L counters always reflect what was actually performed on screen.
-        if (stateMachine.peekNextDirection() == SwipeDirection.LEFT) {
-            executeLeftStep(root);
-        } else {
-            executeRightStep(root);
-        }
+        final int stepToken = ++stepGeneration;
+        final String sessionId = currentSessionId != null ? currentSessionId : "sess_" + System.currentTimeMillis();
+
+        // Step 1: Scroll the complete profile and collect all text data before evaluating
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        profileScrollHelper.browseAndExtractProfile(
+                root,
+                dm,
+                this::getBestRootNode,
+                () -> stateMachine.isRunning() && stepToken == stepGeneration,
+                new ProfileScrollHelper.ProfileBrowseCallback() {
+                    @Override
+                    public void onProgressUpdate(String statusMessage) {
+                        if (stateMachine.isRunning() && stepToken == stepGeneration) {
+                            broadcastStatus(statusMessage);
+                        }
+                    }
+
+                    @Override
+                    public void onProfileExtracted(ProfileTextData profileData) {
+                        if (!stateMachine.isRunning() || stepToken != stepGeneration) {
+                            stepInFlight = false;
+                            return;
+                        }
+
+                        String nameStr = profileData.getName() != null ? profileData.getName() : "Unknown";
+                        String hingeProfileId = "hinge_" + sessionId + "_" + (++profileEvalCounter)
+                                + "_" + Long.toHexString(System.currentTimeMillis());
+
+                        broadcastStatus("Evaluating " + nameStr + " (browsing while waiting)…");
+
+                        // Step 2: Randomly scroll profile up and down while backend processes the data
+                        profileScrollHelper.startIdleUpDownScrolling(
+                                dm,
+                                () -> stateMachine.isRunning() && stepToken == stepGeneration
+                        );
+
+                        // Step 3: Send collected profile data to backend for evaluation
+                        BackendApiClient.evaluateProfile(
+                                HingeAutomationService.this,
+                                sessionId,
+                                hingeProfileId,
+                                profileData,
+                                new BackendApiClient.Callback<SwipeDecision>() {
+                                    @Override
+                                    public void onSuccess(SwipeDecision decision) {
+                                        handler.post(() -> {
+                                            if (!stateMachine.isRunning() || stepToken != stepGeneration) {
+                                                profileScrollHelper.cancel();
+                                                stepInFlight = false;
+                                                return;
+                                            }
+
+                                            profileScrollHelper.stopIdleScrolling(() -> {
+                                                stepInFlight = false;
+                                                if (!stateMachine.isRunning() || stepToken != stepGeneration) return;
+
+                                                double rawScore = decision.getScore();
+                                                double normalizedScore = rawScore > 1.0 ? rawScore / 100.0 : rawScore;
+
+                                                UserPreferencesManager prefs = new UserPreferencesManager(HingeAutomationService.this);
+                                                double minScore = prefs.getMinScore(); // e.g. 0.60
+                                                int minScorePercent = prefs.getMinScorePercent();
+
+                                                // Frontend decides based on score threshold (score >= minScore -> RIGHT, score < minScore -> LEFT)
+                                                SwipeDirection frontendDecision = (normalizedScore >= minScore)
+                                                        ? SwipeDirection.RIGHT : SwipeDirection.LEFT;
+
+                                                eventLogger.log(new SessionEvent(SessionEvent.Type.PROFILE_EVALUATED,
+                                                        "Score: " + String.format(Locale.US, "%.2f", normalizedScore)
+                                                                + " (Threshold: " + minScorePercent + "%) -> Frontend Decision: " + frontendDecision
+                                                                + " (" + decision.getReason() + ")"));
+
+                                                AccessibilityNodeInfo activeRoot = getBestRootNode();
+                                                AccessibilityNodeInfo targetRoot = activeRoot != null ? activeRoot : root;
+
+                                                if (frontendDecision == SwipeDirection.LEFT) {
+                                                    broadcastStatus("Score (" + Math.round(normalizedScore * 100) + "%) < Threshold (" + minScorePercent + "%) — PASS (" + nameStr + ")…");
+                                                    executeLeftStep(targetRoot);
+                                                } else {
+                                                    broadcastStatus("Score (" + Math.round(normalizedScore * 100) + "%) >= Threshold (" + minScorePercent + "%) — RIGHT (" + nameStr + ")…");
+                                                    executeRightStep(targetRoot, decision, profileData);
+                                                }
+                                            });
+                                        });
+                                    }
+
+                                    @Override
+                                    public void onError(String errorMessage) {
+                                        handler.post(() -> {
+                                            if (!stateMachine.isRunning() || stepToken != stepGeneration) {
+                                                profileScrollHelper.cancel();
+                                                stepInFlight = false;
+                                                return;
+                                            }
+
+                                            profileScrollHelper.stopIdleScrolling(() -> {
+                                                stepInFlight = false;
+                                                if (!stateMachine.isRunning() || stepToken != stepGeneration) return;
+
+                                                eventLogger.log(new SessionEvent(SessionEvent.Type.EVALUATION_FAILED,
+                                                        "API evaluation failed: " + errorMessage + " -> falling back to local strategy"));
+
+                                                SwipeDirection fallbackDir = stateMachine.peekNextDirection();
+                                                AccessibilityNodeInfo activeRoot = getBestRootNode();
+                                                AccessibilityNodeInfo targetRoot = activeRoot != null ? activeRoot : root;
+
+                                                if (fallbackDir == SwipeDirection.LEFT) {
+                                                    broadcastStatus("Fallback: LEFT — Rejecting (" + nameStr + ")…");
+                                                    executeLeftStep(targetRoot);
+                                                } else {
+                                                    broadcastStatus("Fallback: RIGHT — Accepting (" + nameStr + ")…");
+                                                    executeRightStep(targetRoot, null, profileData);
+                                                }
+                                            });
+                                        });
+                                    }
+                                });
+                    }
+                });
     }
 
     // ── Delegated Step Execution ──────────────────────────────────────────────
 
     private void executeRightStep(AccessibilityNodeInfo root) {
+        executeRightStep(root, null, null);
+    }
+
+    private void executeRightStep(AccessibilityNodeInfo root, SwipeDecision decision, ProfileTextData profileData) {
         Rect screenBounds = getActiveWindowBounds(root);
         broadcastStatus("RIGHT — 1st click (heart) & confirmation…");
 
-        rightSwipeExecutor.execute(root, screenBounds, (success, statusMessage) -> {
+        UserPreferencesManager prefs = new UserPreferencesManager(this);
+        String commentToSend = null;
+        if (prefs.isAutoCommentEnabled()) {
+            if (decision != null && decision.getComment() != null && !decision.getComment().trim().isEmpty()) {
+                commentToSend = decision.getComment().trim();
+            } else {
+                commentToSend = prefs.generateGenuineComment(profileData);
+            }
+        }
+
+        rightSwipeExecutor.execute(root, screenBounds, commentToSend, (success, statusMessage) -> {
             if (success) {
                 consecutiveRightFailures = 0;
-                stateMachine.recordStepSuccess();
+                stateMachine.recordStepSuccess(SwipeDirection.RIGHT);
                 sessionRepository.incrementRightCount();
                 broadcastStatus("RIGHT ✓ (" + stateMachine.getRightCount() + " rights)");
             } else {
@@ -284,7 +438,7 @@ public class HingeAutomationService extends AccessibilityService implements IAut
         leftSwipeExecutor.execute(root, screenBounds, (success, statusMessage) -> {
             if (success) {
                 consecutiveLeftFailures = 0;
-                stateMachine.recordStepSuccess();
+                stateMachine.recordStepSuccess(SwipeDirection.LEFT);
                 sessionRepository.incrementLeftCount();
                 broadcastStatus("LEFT ✓ (" + stateMachine.getLeftCount() + " lefts, total "
                         + stateMachine.getTotalCount() + ")");
@@ -394,8 +548,15 @@ public class HingeAutomationService extends AccessibilityService implements IAut
         intent.putExtra(EXTRA_SESSION_STATE, st.name());
         sendBroadcast(intent);
 
-        // Checklist Item 4: POST /sessions/heartbeat with sessionId, deviceId, state, counts, duration
-        long durationSec = sessionStartTimestampMs > 0 ? (System.currentTimeMillis() - sessionStartTimestampMs) / 1000 : 0;
-        BackendApiClient.sendHeartbeat(this, currentSessionId, st, right, left, total, durationSec);
+        // Checklist Item 4: POST /sessions/heartbeat (throttled for progress updates, immediate on state/count changes)
+        long now = System.currentTimeMillis();
+        boolean stateOrCountChanged = (st != lastHeartbeatState) || (total != lastHeartbeatTotal);
+        if (currentSessionId != null && (stateOrCountChanged || (now - lastHeartbeatSentMs >= 3000))) {
+            lastHeartbeatSentMs = now;
+            lastHeartbeatState = st;
+            lastHeartbeatTotal = total;
+            long durationSec = sessionStartTimestampMs > 0 ? (now - sessionStartTimestampMs) / 1000 : 0;
+            BackendApiClient.sendHeartbeat(this, currentSessionId, st, right, left, total, durationSec);
+        }
     }
 }

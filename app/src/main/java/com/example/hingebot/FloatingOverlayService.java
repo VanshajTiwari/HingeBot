@@ -26,6 +26,11 @@ import android.widget.Toast;
 public class FloatingOverlayService extends Service {
 
     private static final String TAG = "FloatingOverlayService";
+    private static volatile boolean running = false;
+
+    public static boolean isRunning() {
+        return running;
+    }
 
     private WindowManager windowManager;
     private View overlayView;
@@ -58,6 +63,7 @@ public class FloatingOverlayService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        running = true;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
 
         overlayView   = LayoutInflater.from(this).inflate(R.layout.layout_floating_overlay, null);
@@ -105,6 +111,7 @@ public class FloatingOverlayService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        running = false;
         try { unregisterReceiver(statusReceiver); } catch (Exception ignored) {}
         if (overlayView != null && windowManager != null) {
             try { windowManager.removeView(overlayView); } catch (Exception ignored) {}
@@ -184,7 +191,12 @@ public class FloatingOverlayService extends Service {
         switch (state) {
             case RUNNING:
                 tvOverlayIcon.setText("⏸");
-                tvOverlayText.setText("Running (R:" + right + " L:" + left + ")");
+                String shortStatus = simplifyStatus(status);
+                if (!shortStatus.isEmpty()) {
+                    tvOverlayText.setText("R:" + right + " L:" + left + " • " + shortStatus);
+                } else {
+                    tvOverlayText.setText("Running (R:" + right + " L:" + left + ")");
+                }
                 break;
             case PAUSED:
                 tvOverlayIcon.setText("▶");
@@ -198,5 +210,20 @@ public class FloatingOverlayService extends Service {
                 tvOverlayText.setText("Start (Total: " + total + ")");
                 break;
         }
+    }
+
+    private String simplifyStatus(String status) {
+        if (status == null || status.isEmpty() || status.equalsIgnoreCase("Running")) {
+            return "";
+        }
+        if (status.startsWith("Scanning")) return "Scanning…";
+        if (status.startsWith("Evaluating")) return "Evaluating…";
+        if (status.startsWith("Decision: LEFT") || status.startsWith("Fallback: LEFT") || status.startsWith("LEFT")) {
+            return "LEFT";
+        }
+        if (status.startsWith("Decision: RIGHT") || status.startsWith("Fallback: RIGHT") || status.startsWith("RIGHT")) {
+            return "RIGHT";
+        }
+        return status;
     }
 }

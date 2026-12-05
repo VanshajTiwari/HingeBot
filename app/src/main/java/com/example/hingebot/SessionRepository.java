@@ -9,10 +9,11 @@ import android.content.SharedPreferences;
  */
 public class SessionRepository implements ISessionRepository {
 
-    private static final String PREF_NAME  = "smartdiscovery_session";
-    private static final String KEY_STATE  = "session_state";
-    private static final String KEY_RIGHT  = "count_right";
-    private static final String KEY_LEFT   = "count_left";
+    private static final String PREF_NAME     = "smartdiscovery_session";
+    private static final String KEY_STATE     = "session_state";
+    private static final String KEY_RIGHT     = "count_right";
+    private static final String KEY_LEFT      = "count_left";
+    private static final String KEY_STRATEGY  = "swipe_strategy";
 
     private final SharedPreferences prefs;
 
@@ -59,6 +60,21 @@ public class SessionRepository implements ISessionRepository {
     @Override
     public int getTotalCount() {
         return getRightCount() + getLeftCount();
+    }
+
+    public void saveSwipeStrategy(SwipeStrategy strategy) {
+        if (strategy != null) {
+            prefs.edit().putString(KEY_STRATEGY, strategy.name()).apply();
+        }
+    }
+
+    public SwipeStrategy getSwipeStrategy() {
+        String name = prefs.getString(KEY_STRATEGY, SwipeStrategy.MORE_REJECTS.name());
+        try {
+            return SwipeStrategy.valueOf(name);
+        } catch (IllegalArgumentException e) {
+            return SwipeStrategy.MORE_REJECTS;
+        }
     }
 
     @Override

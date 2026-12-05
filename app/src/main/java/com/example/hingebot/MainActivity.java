@@ -19,6 +19,9 @@ import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.google.android.material.bottomnavigation.BottomNavigationView;
+import com.google.android.material.button.MaterialButtonToggleGroup;
+
 import java.util.Locale;
 
 /**
@@ -37,6 +40,7 @@ public class MainActivity extends AppCompatActivity {
     private TextView tvLeftCount;
     private TextView tvTotalCount;
     private TextView tvSessionDuration;
+    private TextView tvMinScoreThreshold;
     private TextView tvStatsReason;
     private View     dotService;
     private View     dotOverlay;
@@ -51,8 +55,7 @@ public class MainActivity extends AppCompatActivity {
     private Button   btnEnableAccessibility;
     private Button   btnEnableOverlay;
     private Button   btnToggleOverlayWidget;
-
-    private boolean isOverlayServiceRunning = false;
+    private MaterialButtonToggleGroup toggleGroupStrategy;
 
     // ── ViewModel ─────────────────────────────────────────────────────────────
     private SessionViewModel viewModel;
@@ -88,6 +91,7 @@ public class MainActivity extends AppCompatActivity {
 
         bindViews();
         setupButtons();
+        setupNavigation();
         observeViewModel();
 
         // Checklist Item 2: Device Registration on App Launch
@@ -98,7 +102,18 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         updatePermissionStatuses();
+        syncOverlayButtonText();
         viewModel.onAccessibilityStateChanged(isAccessibilityServiceEnabled());
+
+        UserPreferencesManager prefs = new UserPreferencesManager(this);
+        if (tvMinScoreThreshold != null) {
+            tvMinScoreThreshold.setText("Min Score Threshold: " + prefs.getMinScorePercent() + "%");
+        }
+
+        BottomNavigationView bottomNav = findViewById(R.id.bottomNavigation);
+        if (bottomNav != null) {
+            bottomNav.setSelectedItemId(R.id.nav_dashboard);
+        }
 
         IntentFilter filter = new IntentFilter(HingeAutomationService.ACTION_STATUS_UPDATE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -106,6 +121,28 @@ public class MainActivity extends AppCompatActivity {
         } else {
             registerReceiver(statusReceiver, filter);
         }
+    }
+
+    private void setupNavigation() {
+        BottomNavigationView bottomNav = findViewById(R.id.bottomNavigation);
+        if (bottomNav == null) return;
+        bottomNav.setSelectedItemId(R.id.nav_dashboard);
+        bottomNav.setOnItemSelectedListener(item -> {
+            int itemId = item.getItemId();
+            if (itemId == R.id.nav_dashboard) {
+                return true;
+            } else if (itemId == R.id.nav_preferences) {
+                startActivity(new Intent(this, PreferenceActivity.class));
+                return true;
+            } else if (itemId == R.id.nav_logs) {
+                startActivity(new Intent(this, LogHistoryActivity.class));
+                return true;
+            } else if (itemId == R.id.nav_settings) {
+                startActivity(new Intent(this, SettingsActivity.class));
+                return true;
+            }
+            return false;
+        });
     }
 
     @Override
@@ -124,6 +161,7 @@ public class MainActivity extends AppCompatActivity {
         tvLeftCount            = findViewById(R.id.tvLeftCount);
         tvTotalCount           = findViewById(R.id.tvTotalCount);
         tvSessionDuration      = findViewById(R.id.tvSessionDuration);
+        tvMinScoreThreshold    = findViewById(R.id.tvMinScoreThreshold);
         tvStatsReason          = findViewById(R.id.tvStatsReason);
         dotService             = findViewById(R.id.dotService);
         dotOverlay             = findViewById(R.id.dotOverlay);
@@ -138,6 +176,7 @@ public class MainActivity extends AppCompatActivity {
         btnEnableAccessibility = findViewById(R.id.btnEnableAccessibility);
         btnEnableOverlay       = findViewById(R.id.btnEnableOverlay);
         btnToggleOverlayWidget = findViewById(R.id.btnToggleOverlayWidget);
+        toggleGroupStrategy    = findViewById(R.id.toggleGroupStrategy);
     }
 
     private void setupButtons() {
@@ -185,6 +224,22 @@ public class MainActivity extends AppCompatActivity {
         });
 
         btnShareSession.setOnClickListener(v -> shareSessionReport());
+
+        toggleGroupStrategy.addOnButtonCheckedListener((group, checkedId, isChecked) -> {
+            if (!isChecked) return;
+            SwipeStrategy strategy;
+            if (checkedId == R.id.btnStrategyLikes) {
+                strategy = SwipeStrategy.MORE_LIKES;
+                Toast.makeText(this, "Strategy: Generous Mode (More Likes)", Toast.LENGTH_SHORT).show();
+            } else if (checkedId == R.id.btnStrategyBalanced) {
+                strategy = SwipeStrategy.BALANCED;
+                Toast.makeText(this, "Strategy: Balanced Mode (50/50)", Toast.LENGTH_SHORT).show();
+            } else {
+                strategy = SwipeStrategy.MORE_REJECTS;
+                Toast.makeText(this, "Strategy: Selective Mode (More Rejects)", Toast.LENGTH_SHORT).show();
+            }
+            viewModel.setSwipeStrategy(strategy);
+        });
     }
 
     private void shareSessionReport() {
@@ -211,9 +266,9 @@ public class MainActivity extends AppCompatActivity {
         report.append("⏳ Duration: ").append(String.format(Locale.ROOT, "%02d:%02d", mins, secs)).append("\n");
         report.append("ℹ️ Status: ").append(status).append("\n\n");
         report.append("📊 Swipe Statistics:\n");
-        report.append("• ❤️ Likes (Right): ").append(right).append(" / ").append(SequenceConfig.MAX_RIGHT_ACTIONS).append("\n");
+        report.append("• ❤️ Likes (Right): ").append(right).append("\n");
         report.append("• ❌ Passes (Left): ").append(left).append("\n");
-        report.append("• 🔄 Total Swipes: ").append(total).append(" / ").append(SequenceConfig.MAX_TOTAL_ACTIONS).append("\n\n");
+        report.append("• 🔄 Total Swipes: ").append(total).append("\n\n");
         report.append("Generated by HingeBot App");
 
         Intent shareIntent = new Intent(Intent.ACTION_SEND);
@@ -254,6 +309,16 @@ public class MainActivity extends AppCompatActivity {
                 tintDot(dotService, R.color.status_red);
             }
         });
+
+        viewModel.getSwipeStrategy().observe(this, strategy -> {
+            if (strategy == SwipeStrategy.MORE_LIKES) {
+                toggleGroupStrategy.check(R.id.btnStrategyLikes);
+            } else if (strategy == SwipeStrategy.BALANCED) {
+                toggleGroupStrategy.check(R.id.btnStrategyBalanced);
+            } else {
+                toggleGroupStrategy.check(R.id.btnStrategyRejects);
+            }
+        });
     }
 
     private void refreshCounts() {
@@ -264,9 +329,17 @@ public class MainActivity extends AppCompatActivity {
         int total = viewModel.getTotalCount().getValue()  != null
                 ? viewModel.getTotalCount().getValue() : 0;
 
-        tvRightCount.setText(right + " / " + SequenceConfig.MAX_RIGHT_ACTIONS);
+        if (SequenceConfig.MAX_RIGHT_ACTIONS >= 9999) {
+            tvRightCount.setText(String.valueOf(right));
+        } else {
+            tvRightCount.setText(right + " / " + SequenceConfig.MAX_RIGHT_ACTIONS);
+        }
         tvLeftCount.setText(String.valueOf(left));
-        tvTotalCount.setText(total + " / " + SequenceConfig.MAX_TOTAL_ACTIONS);
+        if (SequenceConfig.MAX_TOTAL_ACTIONS >= 9999) {
+            tvTotalCount.setText(String.valueOf(total));
+        } else {
+            tvTotalCount.setText(total + " / " + SequenceConfig.MAX_TOTAL_ACTIONS);
+        }
     }
 
     private void updateButtonStates(SessionState state) {
@@ -306,10 +379,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         Intent intent = new Intent(this, FloatingOverlayService.class);
-        if (!isOverlayServiceRunning) {
+        if (!FloatingOverlayService.isRunning()) {
             try {
                 startService(intent);
-                isOverlayServiceRunning = true;
                 btnToggleOverlayWidget.setText("3. Hide Floating Widget");
                 Toast.makeText(this, "Floating Overlay Widget Active", Toast.LENGTH_SHORT).show();
             } catch (Exception e) {
@@ -317,9 +389,17 @@ public class MainActivity extends AppCompatActivity {
             }
         } else {
             stopService(intent);
-            isOverlayServiceRunning = false;
             btnToggleOverlayWidget.setText("3. Show Floating Widget on Screen");
             Toast.makeText(this, "Floating Overlay Widget Hidden", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void syncOverlayButtonText() {
+        if (btnToggleOverlayWidget == null) return;
+        if (FloatingOverlayService.isRunning()) {
+            btnToggleOverlayWidget.setText("3. Hide Floating Widget");
+        } else {
+            btnToggleOverlayWidget.setText("3. Show Floating Widget on Screen");
         }
     }
 

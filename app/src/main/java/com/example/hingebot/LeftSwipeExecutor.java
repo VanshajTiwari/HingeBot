@@ -114,9 +114,7 @@ public class LeftSwipeExecutor {
         Log.i(TAG, "Executing Left Swipe with screen dimensions: " + sw + "x" + sh);
 
         suppressKeyboard();
-        scrollHelper.scrollDown(sw, sh, SCROLL_DURATION_MS);
-
-        handler.postDelayed(() -> attemptSkip(root, sw, sh, 0, callback), SCROLL_SETTLE_MS);
+        attemptSkip(root, sw, sh, 0, callback);
     }
 
     private void attemptSkip(AccessibilityNodeInfo root, int sw, int sh, int attempt,
@@ -143,7 +141,13 @@ public class LeftSwipeExecutor {
             }
         }
 
-        // Not found (or not clickable) yet — the screen may still be settling. Look again shortly.
+        // Not found (or not clickable) yet — scroll if on initial attempt, then look again shortly.
+        if (attempt == 0) {
+            scrollHelper.scrollDown(sw, sh, SCROLL_DURATION_MS);
+            handler.postDelayed(() -> attemptSkip(root, sw, sh, attempt + 1, callback), SCROLL_SETTLE_MS);
+            return;
+        }
+
         if (attempt + 1 < FIND_MAX_ATTEMPTS) {
             handler.postDelayed(() -> attemptSkip(root, sw, sh, attempt + 1, callback), FIND_RETRY_MS);
             return;

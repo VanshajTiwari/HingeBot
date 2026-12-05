@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name">SmartDiscovery</string>
     <string name="accessibility_service_label">SmartDiscovery Automation</string>
-    <string name="accessibility_service_description">Executes the configured swipe sequence (RIGHT RIGHT LEFT LEFT LEFT) inside the target application. No data is collected.</string>
+    <string name="accessibility_service_description">Scans Hinge profiles, evaluates compatibility via SmartDiscovery backend, and performs automated swipe actions.</string>
 
     <!-- Main screen -->
     <string name="header_title">HingeBot Automation</string>
-    <string name="header_subtitle">Accessibility Swipe Tool — Dynamic 10-Swipe Cycle</string>
+    <string name="header_subtitle">Smart Profile Scanner &amp; AI Backend Evaluation</string>
 
     <string name="section_setup">Setup</string>
     <string name="setup_caption">Complete these steps once before starting.</string>
@@ -25,4 +25,20 @@
     <string name="btn_stop">Stop</string>
     <string name="btn_reset">Reset Session</string>
     <string name="btn_share_session">Share Session Report</string>
+
+    <string name="section_strategy">Swipe Strategy Preference</string>
+    <string name="strategy_caption">Select tool behavior: Selective (More Rejects), Generous (More Likes), or Balanced.</string>
+    <string name="strategy_more_rejects">🔴 Selective (More Rejects)</string>
+    <string name="strategy_more_likes">🟢 Generous (More Likes)</string>
+    <string name="strategy_balanced">🟡 Balanced (50 / 50)</string>
+
+    <string-array name="persona_styles_array">
+        <item>Auto Detect (AI Prompt Persona)</item>
+        <item>Jolly &amp; Playful</item>
+        <item>Adventurous &amp; Energetic</item>
+        <item>Witty &amp; Sarcastic</item>
+        <item>Chill &amp; Relaxed</item>
+        <item>Intellectual &amp; Thoughtful</item>
+        <item>Custom Template</item>
+    </string-array>
 </resources>

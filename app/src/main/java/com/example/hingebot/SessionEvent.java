@@ -12,7 +12,9 @@ public final class SessionEvent {
         STEP_SKIPPED,   // target node not found on this attempt
         SESSION_STOPPED,
         SESSION_ERROR,
-        CAP_REACHED
+        CAP_REACHED,
+        PROFILE_EVALUATED,
+        EVALUATION_FAILED
     }
 
     private final long timestampMs;
@@ -20,7 +22,11 @@ public final class SessionEvent {
     private final String detail;
 
     public SessionEvent(Type type, String detail) {
-        this.timestampMs = System.currentTimeMillis();
+        this(System.currentTimeMillis(), type, detail);
+    }
+
+    public SessionEvent(long timestampMs, Type type, String detail) {
+        this.timestampMs = timestampMs;
         this.type = type;
         this.detail = detail;
     }

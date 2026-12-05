@@ -27,12 +27,15 @@
         android:id="@+id/tvOverlayText"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:ellipsize="end"
         android:fontFamily="sans-serif-medium"
+        android:maxWidth="230dp"
         android:paddingStart="10dp"
         android:paddingEnd="2dp"
+        android:singleLine="true"
         android:text="Start (Total: 0)"
         android:textColor="@color/white"
-        android:textSize="14sp"
+        android:textSize="13.5sp"
         android:textStyle="bold" />
 
 </LinearLayout>

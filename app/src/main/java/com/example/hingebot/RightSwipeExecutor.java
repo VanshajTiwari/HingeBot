@@ -149,15 +149,23 @@ public class RightSwipeExecutor {
     // ══════════════════════════════════════════════════════════════════════════
 
     /**
-     * Executes the Right Swipe (Like) workflow on Hinge safely without exiting app or typing
-     * into the comment field.
+     * Executes the Right Swipe (Like) workflow on Hinge without comment.
      */
     public void execute(AccessibilityNodeInfo root, Rect ignoredBounds, CompletionCallback callback) {
+        execute(root, ignoredBounds, null, callback);
+    }
+
+    /**
+     * Executes the Right Swipe (Like) workflow on Hinge, optionally inserting a genuine comment
+     * if auto-comment is enabled and a non-empty comment is provided.
+     */
+    public void execute(AccessibilityNodeInfo root, Rect ignoredBounds, String comment, CompletionCallback callback) {
         DisplayMetrics dm = service.getResources().getDisplayMetrics();
         final int sw = dm.widthPixels;
         final int sh = dm.heightPixels;
 
-        Log.i(TAG, "Executing Right Swipe with screen dimensions: " + sw + "x" + sh);
+        Log.i(TAG, "Executing Right Swipe with screen dimensions: " + sw + "x" + sh
+                + (comment != null && !comment.trim().isEmpty() ? " [Auto-Comment: " + comment.trim() + "]" : ""));
 
         final int token = ++generation;
 
@@ -168,10 +176,20 @@ public class RightSwipeExecutor {
         heartRetries = 0;
         sendClicks = 0;
 
-        // PHASE 1: browse - random number of scrolls, then pick a visible heart.
+        // PHASE 1: Check if a heart target is already visible on screen
+        AccessibilityNodeInfo current = getBestRootNode(root);
+        List<Candidate> candidates = current != null ? collectLikeCandidates(current, sw, sh) : new ArrayList<Candidate>();
+        if (!candidates.isEmpty()) {
+            Candidate chosen = chooseCandidate(candidates, sh);
+            Log.i(TAG, "Heart target already in view (y=" + chosen.bounds.centerY() + ").");
+            likeCandidate(chosen, current, sw, sh, comment, keyboardSuppressed, token, callback);
+            return;
+        }
+
+        // If no heart is visible yet, execute browse scrolls until a heart is found
         final int planned = pickScrollCount();
-        Log.i(TAG, "Browse plan: " + planned + " scroll(s) before choosing a like target.");
-        browseStep(root, sw, sh, keyboardSuppressed, token, 0, planned, planned + MAX_EXTRA_SCROLLS, callback);
+        Log.i(TAG, "Browse plan: " + planned + " scroll(s) to locate a like heart.");
+        browseStep(root, sw, sh, comment, keyboardSuppressed, token, 0, planned, planned + MAX_EXTRA_SCROLLS, callback);
     }
 
     /** Aborts any in-flight like flow (call on Stop / Pause). No callback is delivered. */
@@ -192,8 +210,12 @@ public class RightSwipeExecutor {
     //  PHASE 1 + 2: browse, then pick a heart that is in view
     // ══════════════════════════════════════════════════════════════════════════
 
+    // ══════════════════════════════════════════════════════════════════════════
+    //  PHASE 1 + 2: browse, then pick a heart that is in view
+    // ══════════════════════════════════════════════════════════════════════════
+
     private void browseStep(final AccessibilityNodeInfo root, final int sw, final int sh,
-                            final boolean keyboardSuppressed, final int token,
+                            final String comment, final boolean keyboardSuppressed, final int token,
                             final int scrollsDone, final int planned, final int maxScrolls,
                             final CompletionCallback callback) {
         if (isStale(token)) return;
@@ -204,7 +226,7 @@ public class RightSwipeExecutor {
             scrollHelper.scrollDown(sw, sh, duration, () -> {
                 if (isStale(token)) return;
                 handler.postDelayed(
-                        () -> browseStep(root, sw, sh, keyboardSuppressed, token,
+                        () -> browseStep(root, sw, sh, comment, keyboardSuppressed, token,
                                 scrollsDone + 1, planned, maxScrolls, callback),
                         randomBetween(THINK_MIN_MS, THINK_MAX_MS));
             });
@@ -221,14 +243,14 @@ public class RightSwipeExecutor {
             Candidate chosen = chooseCandidate(candidates, sh);
             Log.i(TAG, "Visible like targets: " + candidates.size()
                     + " - chose one at y=" + chosen.bounds.centerY() + " after " + scrollsDone + " scroll(s).");
-            likeCandidate(chosen, root, sw, sh, keyboardSuppressed, token, callback);
+            likeCandidate(chosen, root, sw, sh, comment, keyboardSuppressed, token, callback);
             return;
         }
 
         // Nothing likeable in view (e.g. we are between posts). Scroll a bit more and look again.
         if (scrollsDone < maxScrolls) {
             Log.i(TAG, "No like target in view after " + scrollsDone + " scroll(s); scrolling further.");
-            browseStep(root, sw, sh, keyboardSuppressed, token, scrollsDone, scrollsDone + 1, maxScrolls, callback);
+            browseStep(root, sw, sh, comment, keyboardSuppressed, token, scrollsDone, scrollsDone + 1, maxScrolls, callback);
             return;
         }
 
@@ -283,25 +305,21 @@ public class RightSwipeExecutor {
     // ══════════════════════════════════════════════════════════════════════════
 
     private void likeCandidate(Candidate chosen, AccessibilityNodeInfo root, int sw, int sh,
-                               boolean keyboardSuppressed, int token, CompletionCallback callback) {
+                               String comment, boolean keyboardSuppressed, int token, CompletionCallback callback) {
         tapNodeHumanly(chosen, () -> {
             if (isStale(token)) return;
             // Give the confirmation sheet a human-sized moment to appear, then Send Like.
             handler.postDelayed(
-                    () -> attemptSendLike(root, sw, sh, keyboardSuppressed, false, 0, token, callback),
+                    () -> attemptSendLike(root, sw, sh, comment, keyboardSuppressed, false, 0, token, callback),
                     randomBetween(SHEET_WAIT_MIN_MS, SHEET_WAIT_MAX_MS));
         });
     }
 
     /**
      * Finds the "Send Like" button and presses it, then VERIFIES the sheet really closed.
-     *
-     * <p>A RIGHT is only reported as successful once the like is confirmed sent. If the sheet never
-     * showed up the heart is re-tapped; if the button cannot be pressed, the sheet is closed again
-     * and the step is reported as FAILED, so the state machine does not advance and the very
-     * same profile is retried with RIGHT instead of being rejected by the next LEFT.</p>
+     * Optionally types a genuine comment into the input box beforehand.
      */
-    private void attemptSendLike(AccessibilityNodeInfo root, int sw, int sh,
+    private void attemptSendLike(AccessibilityNodeInfo root, int sw, int sh, String comment,
                                  boolean keyboardSuppressed, boolean sawFocusedInput,
                                  int attempt, int token, CompletionCallback callback) {
         if (isStale(token)) return;
@@ -311,9 +329,19 @@ public class RightSwipeExecutor {
         if (sheetRoot != null && sheetRoot.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) != null) {
             sawFocusedInput = true;
         }
-        // NOTE: the comment field is deliberately NOT defocused. Clearing focus makes Hinge
-        // collapse the comment sheet, which removed "Send Like" and caused the missed 2nd click.
-        // The soft keyboard is already held hidden, so no stray typing can happen.
+
+        if (comment != null && !comment.trim().isEmpty() && sheetRoot != null) {
+            AccessibilityNodeInfo commentNode = findCommentEditText(sheetRoot);
+            if (commentNode != null) {
+                CharSequence existing = commentNode.getText();
+                if (existing == null || existing.length() == 0 || !comment.trim().equals(existing.toString())) {
+                    android.os.Bundle args = new android.os.Bundle();
+                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, comment.trim());
+                    boolean setOk = commentNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                    Log.i(TAG, "Injected genuine comment into Send Like sheet: \"" + comment.trim() + "\" (success=" + setOk + ")");
+                }
+            }
+        }
 
         AccessibilityNodeInfo sendNode = findSendLikeAnywhere(sheetRoot, sh);
 
@@ -326,7 +354,7 @@ public class RightSwipeExecutor {
             sendClicks++;
             if (clickSendLike(sendNode, sw, sh)) {
                 Log.i(TAG, "Pressed Send Like (press #" + sendClicks + "); verifying the sheet closes.");
-                verifySendLikeSent(root, sw, sh, keyboardSuppressed, token, callback);
+                verifySendLikeSent(root, sw, sh, comment, keyboardSuppressed, token, callback);
                 return;
             }
             Log.w(TAG, "Send Like found but could not be pressed.");
@@ -345,7 +373,7 @@ public class RightSwipeExecutor {
                 tapNodeHumanly(c, () -> {
                     if (isStale(token)) return;
                     handler.postDelayed(
-                            () -> attemptSendLike(root, sw, sh, keyboardSuppressed, false, 0, token, callback),
+                            () -> attemptSendLike(root, sw, sh, comment, keyboardSuppressed, false, 0, token, callback),
                             randomBetween(SHEET_WAIT_MIN_MS, SHEET_WAIT_MAX_MS));
                 });
                 return;
@@ -356,7 +384,7 @@ public class RightSwipeExecutor {
         if (attempt + 1 < SEND_LIKE_MAX_ATTEMPTS) {
             final boolean focusedSoFar = sawFocusedInput;
             handler.postDelayed(
-                    () -> attemptSendLike(root, sw, sh, keyboardSuppressed, focusedSoFar, attempt + 1, token, callback),
+                    () -> attemptSendLike(root, sw, sh, comment, keyboardSuppressed, focusedSoFar, attempt + 1, token, callback),
                     SEND_LIKE_RETRY_MS);
             return;
         }
@@ -369,8 +397,22 @@ public class RightSwipeExecutor {
         failAndCleanUp(root, sh, token, "RIGHT skipped: Send Like not found", callback);
     }
 
+    private AccessibilityNodeInfo findCommentEditText(AccessibilityNodeInfo node) {
+        if (node == null) return null;
+        if (node.getClassName() != null && "android.widget.EditText".equals(node.getClassName().toString()) || node.isEditable()) {
+            return node;
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            AccessibilityNodeInfo result = findCommentEditText(child);
+            if (result != null) return result;
+        }
+        return null;
+    }
+
     /** After pressing Send Like, confirm the sheet is gone. Re-presses if it is still there. */
-    private void verifySendLikeSent(AccessibilityNodeInfo root, int sw, int sh,
+    private void verifySendLikeSent(AccessibilityNodeInfo root, int sw, int sh, String comment,
                                     boolean keyboardSuppressed, int token, CompletionCallback callback) {
         handler.postDelayed(() -> {
             if (isStale(token)) return;
@@ -381,7 +423,7 @@ public class RightSwipeExecutor {
                 return;
             }
             Log.w(TAG, "Send Like still on screen after press #" + sendClicks + "; trying again.");
-            attemptSendLike(root, sw, sh, keyboardSuppressed, false, 0, token, callback);
+            attemptSendLike(root, sw, sh, comment, keyboardSuppressed, false, 0, token, callback);
         }, randomBetween(VERIFY_MIN_MS, VERIFY_MAX_MS));
     }
 

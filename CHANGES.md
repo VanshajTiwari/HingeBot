@@ -11,6 +11,10 @@ Using automation tools against third-party services without permission may viola
 ### Added
 
 #### Architecture
+- **`SwipeDecision` DTO** — holds backend evaluation decision (`RIGHT` / `LEFT`), score rating, and reason detail
+- **`ProfileTextData` POJO** — DTO holding extracted profile fields (`name`, `age`, `height`, `smoking`, `drugs`, `alcohol`, `prompts`)
+- **`ProfileExtractor` utility** — resilient `AccessibilityNodeInfo` text parser extracting Name/Age, Height, Habits, and Prompts safely without hardcoded indexes
+- **`BackendApiClient.evaluateProfile()`** — sends extracted profile text to `POST /api/v1/analysis/evaluate` for real-time backend decision making with local strategy fallback
 - **`SwipeDirection` enum** — typed `RIGHT` / `LEFT` values replacing magic strings
 - **`SequenceConfig`** — single source of truth for the automation sequence (`RIGHT RIGHT LEFT LEFT LEFT`), hard caps (`MAX_RIGHT_ACTIONS = 8`, `MAX_TOTAL_ACTIONS = 40`), and all timing constants; no logic is duplicated elsewhere
 - **`SessionState` enum** — explicit states: `IDLE`, `RUNNING`, `STOPPED`, `ERROR`
